@@ -6,6 +6,9 @@ use std::os::unix::net::UnixStream;
 mod hyprland_event; // work with message from socket
 use hyprland_event::{event, fullfill_keyboards_list, fullfill_layouts_list, hyprctl};
 
+mod kitty_layer; // Keep keyboard focus on the quick-access layer separate.
+use kitty_layer::KittyLayer;
+
 mod options; // read options.toml
 use options::read_options;
 
@@ -31,6 +34,22 @@ fn listen(socket_addr: String) -> std::io::Result<()> {
             log::debug!("Keyboard added: {}", keyboard);
         }
     }
+    let mut kitty_layer = KittyLayer::default();
+    // Seed the regular window when attaching mid-session. A visible layer
+    // may have yielded the keyboard to another surface, so only the kitty
+    // watcher can tell us when to enter the quick-access context.
+    if let Ok(output) = hyprctl(vec!["activewindow", "-j"]) {
+        if let Ok(window) = serde_json::from_str::<Value>(&output) {
+            if let Some(class) = window["class"].as_str() {
+                kitty_layer.forward("activewindow", class, |n, d| event(n, d, &opt));
+            }
+            if let Some(address) = window["address"].as_str() {
+                if let Some(address) = address.strip_prefix("0x") {
+                    kitty_layer.forward("activewindowv2", address, |n, d| event(n, d, &opt));
+                }
+            }
+        }
+    }
     loop {
         // read message from socket
         let mut buf: Vec<u8> = vec![];
@@ -47,7 +66,7 @@ fn listen(socket_addr: String) -> std::io::Result<()> {
         let data = String::from_utf8_lossy(&buf);
         let data_parts: Vec<&str> = data.trim().split(">>").collect();
         if data_parts.len() > 1 {
-            event(data_parts[0], data_parts[1], &opt)
+            kitty_layer.forward(data_parts[0], data_parts[1], |n, d| event(n, d, &opt));
         }
     }
 }
