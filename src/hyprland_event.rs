@@ -1,4 +1,5 @@
-// logging
+//! Track layout indices by window or named focus key. Without an owner,
+//! keep tracking the keyboard but leave all saved layouts untouched.
 
 // options struct
 use crate::options::Options;
@@ -28,7 +29,8 @@ lazy_static! {
     static ref ACTIVE_LAYOUT: Mutex<u16> = Mutex::new(0);
 }
 
-// work with messages from hyprland socket
+/// Apply the routed socket name and data using options for new keys only.
+/// An empty activewindowv2 clears ownership without switching the keyboard.
 pub fn event(name: &str, data: &str, options: &Options) {
     log::debug!("E:'{}' D:'{}'", name, data);
 
@@ -43,6 +45,11 @@ pub fn event(name: &str, data: &str, options: &Options) {
 
     if name == "activewindowv2" {
         if data.is_empty() {
+            // An empty address on release must detach the previous owner.
+            // window is the current write target, independent of ACTIVE_LAYOUT.
+            if let Ok(mut window) = ACTIVE_WINDOW.lock() {
+                window.clear();
+            }
             log::debug!("No active window (empty workspace), maintaining current layout");
             return;
         }
@@ -176,6 +183,9 @@ pub fn event(name: &str, data: &str, options: &Options) {
                         Err(_) => return,
                     };
 
+                    if addr.is_empty() {
+                        return;
+                    }
                     if let Ok(mut map) = HASHMAP.lock() {
                         map.insert(addr.clone(), index);
                         log::debug!(
@@ -292,5 +302,63 @@ pub fn fullfill_keyboards_list(name: String) {
         if !keyboards.contains(&name) {
             keyboards.push(name);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::focus::Focus;
+
+    /// Exercise the real process-wide table in one isolated test. The fixture
+    /// keyboard is excluded from switch commands, so no hyprctl is needed.
+    #[test]
+    fn named_layouts_survive_close_and_unowned_input() {
+        // options have no class overrides. adapter owns one simulated session.
+        let options = Options {
+            keyboards: Vec::new(),
+            default_layouts: HashMap::new(),
+        };
+        let mut adapter = Focus::default();
+        fullfill_layouts_list("US".into());
+        // name/data drive the socket. n/d carry each routed event to production.
+        let mut feed = |name: &str, data: &str| {
+            adapter.forward(name, data, |n, d| event(n, d, &options));
+        };
+        // Keep a distinct regular layout across a visible layer and a late blur.
+        feed("activewindowv2", "bbb");
+        feed("activelayout", "yubikey-test,RU");
+        feed("activewindowv2", "aaa");
+        feed("custom", "hpwl:focus:two");
+        feed("activewindowv2", "bbb");
+        assert_eq!(*ACTIVE_LAYOUT.lock().unwrap(), 0);
+        feed("custom", "hpwl:blur:two");
+        assert_eq!(*ACTIVE_LAYOUT.lock().unwrap(), 1);
+        feed("activewindowv2", "aaa");
+        feed("custom", "hpwl:focus:one");
+        feed("activelayout", "yubikey-test,RU");
+        feed("custom", "hpwl:focus:two");
+        feed("custom", "hpwl:blur:one");
+        feed("closelayer", "one");
+        assert_eq!(*ACTIVE_WINDOW.lock().unwrap(), "0xhpwl:two");
+        assert_eq!(*ACTIVE_LAYOUT.lock().unwrap(), 0);
+        feed("closelayer", "two");
+        assert_eq!(*ACTIVE_WINDOW.lock().unwrap(), "0xaaa");
+        feed("custom", "hpwl:focus:one");
+        assert_eq!(*ACTIVE_LAYOUT.lock().unwrap(), 1);
+        feed("closewindow", "aaa");
+        feed("custom", "hpwl:blur:one");
+        assert!(ACTIVE_WINDOW.lock().unwrap().is_empty());
+        feed("activelayout", "yubikey-test,US");
+        assert_eq!(*ACTIVE_LAYOUT.lock().unwrap(), 0);
+        assert!(!HASHMAP.lock().unwrap().contains_key(""));
+        feed("custom", "hpwl:focus:one");
+        assert_eq!(*ACTIVE_LAYOUT.lock().unwrap(), 1);
+        feed("closelayer", "one");
+        assert!(ACTIVE_WINDOW.lock().unwrap().is_empty());
+        feed("custom", "hpwl:focus:two");
+        assert_eq!(*ACTIVE_LAYOUT.lock().unwrap(), 0);
+        feed("custom", "hpwl:focus:one");
+        assert_eq!(*ACTIVE_LAYOUT.lock().unwrap(), 1);
     }
 }

@@ -76,32 +76,10 @@ exec-once = ~/.local/bin/hyprland-per-window-layout
 ## Configuration
 
 Optional. See [configuration.md](configuration.md) for setting default layouts per application.
+See [kitty quick access terminal (Hyprland Lua required)](configuration.md#kitty-quick-access-terminal) for optional layer focus support.
 
 ## Contributing
 
 Bug reports and PRs are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 Tested on Hyprland v0.50.
-
-## Optional kitty quick access terminal support
-
-With on-demand keyboard focus, the dropdown can remain visible while
-another window receives input. To give it a separate layout, copy
-[the watcher](examples/kitty_focus.py) to a persistent location and add
-the following line **only** to kitty's `quick-access-terminal.conf`,
-replacing the path with the absolute path to your copy:
-
-```conf
-kitty_override watcher /absolute/path/to/kitty_focus.py
-```
-
-Restart the quick access terminal process. Hiding it is insufficient.
-Leave the dropdown open, change its layout and click back and forth
-between it and a regular window. Each should restore its own layout.
-
-The watcher uses kitty's embedded Python and calls Hyprland's Lua
-event dispatcher via `hyprctl` on OS focus changes. All dropdowns share
-one layout. If the daemon starts while the dropdown already has focus,
-leave and re-enter it once. Removing the line and restarting the dropdown
-disables the watcher. The prototype was tested on Hyprland 0.57.2 and
-kitty 0.51.1. Older dispatch syntax is not supported by this example.
