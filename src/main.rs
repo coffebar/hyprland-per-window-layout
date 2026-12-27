@@ -1,3 +1,6 @@
+//! Subscribe before sampling focus so queued changes supersede the snapshot.
+//! Only socket events may trigger layout changes in the regular handler.
+
 use std::env; // read env variables
 use std::io::BufRead; // read unix socket
 use std::io::BufReader; // read unix socket
@@ -5,6 +8,9 @@ use std::os::unix::net::UnixStream;
 
 mod hyprland_event; // work with message from socket
 use hyprland_event::{event, fullfill_keyboards_list, fullfill_layouts_list, hyprctl};
+
+mod focus;
+use focus::Focus;
 
 mod options; // read options.toml
 use options::read_options;
@@ -31,6 +37,14 @@ fn listen(socket_addr: String) -> std::io::Result<()> {
             log::debug!("Keyboard added: {}", keyboard);
         }
     }
+    // One adapter per socket. A missing or malformed snapshot leaves it empty.
+    let mut focus = Focus::default();
+    // output is the JSON reply. window supplies only the fallback class/address.
+    if let Ok(output) = hyprctl(vec!["activewindow", "-j"]) {
+        if let Ok(window) = serde_json::from_str::<Value>(&output) {
+            focus.seed(&window);
+        }
+    }
     loop {
         // read message from socket
         let mut buf: Vec<u8> = vec![];
@@ -47,7 +61,8 @@ fn listen(socket_addr: String) -> std::io::Result<()> {
         let data = String::from_utf8_lossy(&buf);
         let data_parts: Vec<&str> = data.trim().split(">>").collect();
         if data_parts.len() > 1 {
-            event(data_parts[0], data_parts[1], &opt)
+            // n and d are the routed event name and payload for this session.
+            focus.forward(data_parts[0], data_parts[1], |n, d| event(n, d, &opt));
         }
     }
 }

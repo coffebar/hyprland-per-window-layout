@@ -76,6 +76,7 @@ exec-once = ~/.local/bin/hyprland-per-window-layout
 ## Configuration
 
 Optional. See [configuration.md](configuration.md) for setting default layouts per application.
+See [kitty quick access terminal (Hyprland Lua required)](configuration.md#kitty-quick-access-terminal) for optional layer focus support.
 
 ## Contributing
 
